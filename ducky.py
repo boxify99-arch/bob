@@ -599,14 +599,19 @@ class OxaPayClient:
 
     async def create_invoice(
         self,
-        amount: float = 0,
+        amount: float = 1.0,
         currency: Optional[str] = None,
         lifetime: int = 60,
         order_id: Optional[str] = None,
         callback_url: Optional[str] = None,
+        under_paid_coverage: float = 60.0,
+        mixed_payment: bool = False,
     ) -> Dict[str, Any]:
-        """Create a payment invoice. amount=0 creates an open invoice
-        (user can send any amount in the chosen currency)."""
+        """Create a payment invoice. OxaPay v1 requires amount > 0, so we
+        request a small placeholder amount and set under_paid_coverage to the
+        maximum (60%) so the user can effectively send any amount they want.
+        The poller credits the REAL paid amount from `price_amount` in the
+        payment info response, not the requested `amount`."""
         headers = {
             "merchant_api_key": self.merchant_key,
             "Content-Type": "application/json",
@@ -614,6 +619,8 @@ class OxaPayClient:
         body: Dict[str, Any] = {
             "amount": amount,
             "lifetime": lifetime,
+            "under_paid_coverage": under_paid_coverage,
+            "mixed_payment": mixed_payment,
         }
         if currency:
             body["currency"] = currency
@@ -1381,9 +1388,15 @@ async def button_callback(
 
         try:
             order_id = f"dep_{user.id}_{int(time.time())}"
-            # amount=0 -> open invoice (user can send any amount)
+            # OxaPay v1 requires amount > 0. Request the minimum and rely on
+            # under_paid_coverage=60% to accept any reasonable amount the
+            # user actually sends. The poller will credit price_amount (the
+            # real USD value of the on-chain transaction).
             result = await oxapay.create_invoice(
-                amount=0, currency=currency, order_id=order_id
+                amount=MIN_DEPOSIT,
+                currency=currency,
+                order_id=order_id,
+                lifetime=60,
             )
 
             if result.get("status") != 200:
